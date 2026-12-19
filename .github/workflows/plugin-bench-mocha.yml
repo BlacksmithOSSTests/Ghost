@@ -1,0 +1,40 @@
+name: Plugin benchmark (mocha, not for merge)
+
+on:
+  push:
+    branches: ['devin/*-release-checklist-bench']
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 90
+    name: mocha bench (sample ${{ matrix.sample }})
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: yarn install --prefer-offline --frozen-lockfile
+      - name: Build
+        run: yarn nx run-many -t build --exclude=ghost-admin
+      - name: Install the plugin built from main
+        run: |
+          mkdir /tmp/plug && cd /tmp/plug && npm init -y >/dev/null
+          npm install --legacy-peer-deps --ignore-scripts "$GITHUB_WORKSPACE/ghost/core/.bench/main.tgz"
+          dest="$GITHUB_WORKSPACE/ghost/core/node_modules/@useblacksmith/mocha"
+          mkdir -p "$(dirname "$dest")" && mv node_modules/@useblacksmith/mocha "$dest"
+          rmdir node_modules/@useblacksmith && mv node_modules "$dest/node_modules"
+          ls "$dest" "$dest/node_modules"
+      - name: Benchmark
+        working-directory: ghost/core
+        run: node -p "'BENCHVER '+require('./node_modules/@useblacksmith/mocha/package.json').version+' node '+process.version+' mocha '+require('mocha/package.json').version" && .bench/run.sh ${{ matrix.sample }}
