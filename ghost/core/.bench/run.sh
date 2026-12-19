@@ -21,7 +21,7 @@ one() { # name plugin(on|off) key
   end=$(date +%s.%N)
   echo "BENCH run=$name sample=$SAMPLE secs=$(echo "$end - $start" | bc) exit=$rc"
   grep -a '\[blacksmith\]' "/tmp/bench/$name.log" | sed 's/^[^[]*//' | cut -c1-3000 | head -20
-  [ -s "/tmp/bench/$name.json" ] || tail -40 "/tmp/bench/$name.log"
+  [ -s "/tmp/bench/$name.json" ] || echo '{"failures":[],"tests":[],"stats":{"tests":0,"passes":0,"failures":0,"pending":0,"duration":0}}' > "/tmp/bench/$name.json"
   node -e '
     const fs = require("fs"), path = require("path");
     const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
@@ -38,20 +38,29 @@ one warm-on on "$KEY-warm"
 one baseline off -
 one first on "$KEY"
 one unchanged on "$KEY"
+cmp() { node -e '
+  const fs = require("fs");
+  const a = JSON.parse(fs.readFileSync("/tmp/bench/" + process.argv[1] + ".failed.json", "utf8"));
+  const b = JSON.parse(fs.readFileSync("/tmp/bench/" + process.argv[2] + ".failed.json", "utf8"));
+  const missed = a.failed.filter((t) => !b.failed.includes(t));
+  const extra = b.failed.filter((t) => !a.failed.includes(t));
+  console.log("BENCHCMP " + process.argv[2] + " baseline_failed=" + a.failed.length + " on_failed=" + b.failed.length + " missed=" + missed.length + " extra=" + extra.length);
+  for (const t of missed) console.log("MISSED " + t);
+  for (const t of extra) console.log("EXTRA " + t);
+' "$1" "$2"; }
+# A file a few spec files load.
+sed -i "s#return new SafeString(readingTime);#return new SafeString(readingTime + ' ');#" core/frontend/helpers/reading_time.js
+git diff --stat -- core
+one leaf-baseline off -
+one leaf on "$KEY"
+cmp leaf-baseline leaf
+git checkout -- core/frontend/helpers/reading_time.js
+# A file loaded before the first spec file.
 sed -i 's#allowedOccurancy = stringToTest.length / 2;#allowedOccurancy = stringToTest.length / 4;#' core/server/lib/validate-password.js
 git diff --stat -- core
 one change-baseline off -
 one change on "$KEY"
-node -e '
-  const fs = require("fs");
-  const a = JSON.parse(fs.readFileSync("/tmp/bench/change-baseline.failed.json", "utf8"));
-  const b = JSON.parse(fs.readFileSync("/tmp/bench/change.failed.json", "utf8"));
-  const missed = a.failed.filter((t) => !b.failed.includes(t));
-  const extra = b.failed.filter((t) => !a.failed.includes(t));
-  console.log("BENCHCMP baseline_failed=" + a.failed.length + " on_failed=" + b.failed.length + " missed=" + missed.length + " extra=" + extra.length);
-  for (const t of missed) console.log("MISSED " + t);
-  for (const t of extra) console.log("EXTRA " + t);
-'
+cmp change-baseline change
 git checkout -- core/server/lib/validate-password.js
 if [ "$SAMPLE" = 1 ]; then
   python3 .bench/capture_store.py /tmp/captured 48731 & STORE=$!
